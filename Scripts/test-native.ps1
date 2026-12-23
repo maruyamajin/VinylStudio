@@ -1,6 +1,8 @@
 #Requires -Version 7.0
 # Only VinylCheck runs here. It recognises its own synthetic folder and
 # treats the game filename in its arguments as a path marker.
+# -PluginName VinylStudio.dll tests it as installed beside ViceHook.
+param([ValidateSet('VinylStudio.asi','VinylStudio.dll')][string]$PluginName = 'VinylStudio.asi')
 $ErrorActionPreference = 'Stop'
 $work = Join-Path (Split-Path -Parent $PSScriptRoot) 'work'
 $release = Join-Path $work 'cargo\release'
@@ -17,7 +19,7 @@ try {
     $marker = Join-Path $scratch 'fixture\game_scarlett_master.exe'
     New-Item -ItemType Directory -Path "$scratch\mods" | Out-Null
     Copy-Item -LiteralPath "$release\VinylCheck.exe" -Destination $exe
-    Copy-Item -LiteralPath "$release\VinylStudio.asi" -Destination "$scratch\mods\VinylStudio.asi"
+    Copy-Item -LiteralPath "$release\VinylStudio.asi" -Destination "$scratch\mods\$PluginName"
     Push-Location -LiteralPath $scratch
     try {
         & $exe fixtures
@@ -37,7 +39,7 @@ try {
                 Set-Content -LiteralPath "$scratch\mods\VinylStudio\native.txt" -Value 'off' -NoNewline -Encoding ascii
                 $options += '--expect-stock'
             }
-            Write-Host "Testing native plugin ($mode)"
+            Write-Host "Testing native plugin ($PluginName, $mode)"
             $result = & $exe @options
             $result
             if ($LASTEXITCODE -or $result -notcontains 'PASS') {

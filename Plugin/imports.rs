@@ -1,4 +1,4 @@
-//! Vodka 0.7.2 does not export a file-provider interface. Its title reads use
+//! Vodka does not export a file-provider interface. Its title reads use
 //! dynamically resolved Win32 functions. DirectStorage uses Rust's direct
 //! imports. Adapt just those data slots in the importing EXE for this run.
 //! No changes to executable code, system libraries, other mods or disk files.
@@ -12,8 +12,10 @@ use std::ptr::{null, null_mut};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use windows_sys::Win32::{
-    Foundation::{FARPROC, GetLastError, HMODULE, SetLastError},
+    Foundation::{FARPROC, GetLastError, HMODULE, INVALID_HANDLE_VALUE, SetLastError},
+    Storage::FileSystem::WriteFile,
     System::{
+        Console::{GetStdHandle, STD_ERROR_HANDLE},
         Diagnostics::Debug::{IMAGE_DIRECTORY_ENTRY_IAT, IMAGE_NT_HEADERS64, IMAGE_SECTION_HEADER},
         LibraryLoader::*,
         Memory::{PAGE_READWRITE, VirtualProtect},
@@ -47,7 +49,40 @@ unsafe extern "system" fn resolve(module: HMODULE, symbol: *const u8) -> FARPROC
     Some(actual)
 }
 
-fn supported(base: usize, size: usize) -> Option<(*mut AtomicUsize, usize)> {
+// Verified builds only. Keep in sync with Integration.SupportedBuild in the
+// editor. 0.7.2 names its version in the marker and may carry a suffix. Later
+// builds put a commit and a build date there instead, so 0.9.1 is recognised by
+// the exact marker of the build that was checked, never by a version range.
+const BUILDS: [(&[u8], bool, &str); 2] = [
+    (b"VODKA-BUILD-ID:v0.7.2", true, "0.7.2"),
+    (
+        b"VODKA-BUILD-ID:b97d1a94dc5a-20261223022120",
+        false,
+        "0.9.1",
+    ),
+];
+fn version(rdata: &[u8]) -> Option<&'static str> {
+    const KEY: &[u8] = b"VODKA-BUILD-ID:";
+    rdata
+        .windows(KEY.len())
+        .enumerate()
+        .filter(|(_, p)| *p == KEY)
+        .find_map(|(at, _)| {
+            BUILDS.iter().find_map(|&(tag, suffix, name)| {
+                let rest = rdata[at..].strip_prefix(tag)?;
+                matches!(rest.first(), Some(b';'))
+                    .then_some(name)
+                    .or((suffix && rest.first() == Some(&b'-')).then_some(name))
+            })
+        })
+}
+
+type Slots = (*mut AtomicUsize, usize, &'static str);
+fn supported(base: usize, size: usize) -> Result<Slots, &'static str> {
+    slots(base, size).ok_or("unexpected vodka.exe layout")?
+        .ok_or("this Vodka build is not supported (supported: 0.7.2 and 0.9.1 b97d1a94dc5a-20261223022120)")
+}
+fn slots(base: usize, size: usize) -> Option<Option<Slots>> {
     // All bounds are those of the running image, never provided by a mod file.
     let at = |offset: usize, n: usize| (offset.checked_add(n)? <= size).then_some(base + offset);
     let pe = unsafe { *(at(0x3c, 4)? as *const u32) } as usize;
@@ -71,7 +106,7 @@ fn supported(base: usize, size: usize) -> Option<(*mut AtomicUsize, usize)> {
     let address = at(begin, len)?;
     let table = pe + 24 + header.FileHeader.SizeOfOptionalHeader as usize;
     let mut valid = false;
-    let mut marker = false;
+    let mut marker = None;
     for i in 0..header.FileHeader.NumberOfSections as usize {
         let n = size_of::<IMAGE_SECTION_HEADER>();
         let s = unsafe { (at(table + i * n, n)? as *const IMAGE_SECTION_HEADER).read_unaligned() };
@@ -87,26 +122,28 @@ fn supported(base: usize, size: usize) -> Option<(*mut AtomicUsize, usize)> {
         if s.Name == *b".rdata\0\0" {
             let bytes =
                 unsafe { std::slice::from_raw_parts(at(start, length)? as *const u8, length) };
-            let tag = b"VODKA-BUILD-ID:v0.7.2";
-            marker = bytes
-                .windows(tag.len() + 1)
-                .any(|p| p.starts_with(tag) && matches!(p[tag.len()], b';' | b'-'));
+            marker = version(bytes);
         }
     }
-    (valid && marker).then_some((address as *mut AtomicUsize, len / 8))
+    valid.then(|| marker.map(|name| (address as *mut AtomicUsize, len / 8, name)))
 }
 
-unsafe fn install(module: HMODULE) -> Option<()> {
-    let exe = module_path(null_mut())?;
-    if !exe.file_name()?.eq_ignore_ascii_case("vodka.exe")
+unsafe fn install(module: HMODULE) -> Result<(), &'static str> {
+    const SYSTEM: &str = "a Windows call failed";
+    let exe = module_path(null_mut()).ok_or(SYSTEM)?;
+    if !exe
+        .file_name()
+        .is_some_and(|p| p.eq_ignore_ascii_case("vodka.exe"))
         || exe
-            .parent()?
-            .file_name()
+            .parent()
+            .and_then(|p| p.file_name())
             .is_some_and(|p| p.eq_ignore_ascii_case("CometCore"))
     {
-        return None;
+        return Err("not loaded by the main Vodka folder");
     }
-    let folder = module_path(module)?.parent()?.join("VinylStudio");
+    let folder = module_path(module)
+        .and_then(|p| Some(p.parent()?.join("VinylStudio")))
+        .ok_or(SYSTEM)?;
     let host = unsafe { GetModuleHandleW(null()) };
     let mut image = MODULEINFO::default();
     if host.is_null()
@@ -119,13 +156,13 @@ unsafe fn install(module: HMODULE) -> Option<()> {
             )
         } == 0
     {
-        return None;
+        return Err(SYSTEM);
     }
-    let (ptr, count) = supported(host as usize, image.SizeOfImage as usize)?;
+    let (ptr, count, name) = supported(host as usize, image.SizeOfImage as usize)?;
     let k = unsafe { GetModuleHandleW(w!("kernel32.dll")) };
     let nt = unsafe { GetModuleHandleW(w!("ntdll.dll")) };
     if k.is_null() || nt.is_null() {
-        return None;
+        return Err(SYSTEM);
     }
     let api = [
         bind(k, c"GetProcAddress", resolve as *const ()),
@@ -150,10 +187,11 @@ unsafe fn install(module: HMODULE) -> Option<()> {
             .iter()
             .all(|pair| slots.iter().any(|s| s.load(Ordering::Acquire) == pair.0))
     {
-        return None;
+        return Err("another mod or an unknown setup already handles Vodka's file reads");
     }
-    library::FOLDER.set(folder).ok()?;
-    FILE_APIS.set(api).ok()?;
+    library::FOLDER.set(folder).map_err(|_| "loaded twice")?;
+    FILE_APIS.set(api).map_err(|_| "loaded twice")?;
+    let _ = library::VODKA.set(name);
     // The launcher keeps plugins loaded. Pin once as a safeguard against
     // someone unloading the callbacks while the title still holds a pointer.
     let mut pinned = null_mut();
@@ -165,7 +203,7 @@ unsafe fn install(module: HMODULE) -> Option<()> {
         )
     } == 0
     {
-        return None;
+        return Err(SYSTEM);
     }
     // Protect and restore each page separately: the IAT can cross pages.
     let width = size_of::<AtomicUsize>();
@@ -183,7 +221,7 @@ unsafe fn install(module: HMODULE) -> Option<()> {
             )
         } == 0
         {
-            return None;
+            return Err(SYSTEM);
         }
         for slot in &slots[pos..pos + n] {
             let existing = slot.load(Ordering::Acquire);
@@ -196,10 +234,54 @@ unsafe fn install(module: HMODULE) -> Option<()> {
         pos += n;
     }
     library::INSTALLED.store(true, Ordering::Release);
-    Some(())
+    Ok(())
 }
 pub unsafe fn attach(module: HMODULE) {
     let error = unsafe { GetLastError() };
-    let _ = unsafe { install(module) };
+    // Vodka's launcher keeps standard error in its log. A plain write is safe
+    // here; without a handle nothing is said.
+    if let Err(reason) = unsafe { install(module) } {
+        say(&format!("VinylStudio: not active, {reason}.\r\n"));
+    }
     unsafe { SetLastError(error) };
+}
+fn say(line: &str) {
+    let out = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
+    if !out.is_null() && out != INVALID_HANDLE_VALUE {
+        let mut n = 0;
+        unsafe { WriteFile(out, line.as_ptr(), line.len() as u32, &mut n, null_mut()) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version;
+    #[test]
+    fn builds() {
+        let at = |id: &str| version(format!("\0junk VODKA-BUILD-ID:{id} LARP").as_bytes());
+        for id in ["v0.7.2;", "v0.7.2-local-uw-map1794;"] {
+            assert_eq!(at(id), Some("0.7.2"), "{id}");
+        }
+        assert_eq!(at("b97d1a94dc5a-20261223022120;"), Some("0.9.1"));
+        for id in [
+            "v0.7.20;",
+            "v0.7.3;",
+            "v0.9.1;",
+            "v0.9.10;",
+            "b97d1a94dc5a-20261223022120-dirty;",
+            "b97d1a94dc5a-202612230221200;",
+            "b97d1a94dc5a-20261223022121;",
+            "b97d1a94dc5a;",
+            "",
+        ] {
+            assert_eq!(at(id), None, "{id}");
+        }
+        assert_eq!(version(b"VODKA-BUILD-ID:v0.7.2"), None);
+        assert_eq!(version(b""), None);
+        // A mention without a value before the real marker does not hide it.
+        assert_eq!(
+            version(b"VODKA-BUILD-ID: VODKA-BUILD-ID:v0.7.2;"),
+            Some("0.7.2")
+        );
+    }
 }

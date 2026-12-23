@@ -34,6 +34,20 @@ try {
     cargo build @flags --manifest-path Plugin/Cargo.toml --features qa --bin VinylCheck
     if ($LASTEXITCODE) { throw 'Plugin QA host build failed' }
     & "$PSScriptRoot\test-native.ps1"
+    # The same host posing as Vodka 0.9.1, with the plugin installed as a .dll,
+    # then as a build that is not supported: the plugin must stay out of that one.
+    try {
+        $env:VINYL_QA_BUILD = 'VODKA-BUILD-ID:b97d1a94dc5a-20261223022120;'
+        cargo build @flags --manifest-path Plugin/Cargo.toml --features qa --bin VinylCheck
+        if ($LASTEXITCODE) { throw 'Plugin QA host build failed (0.9.1)' }
+        & "$PSScriptRoot\test-native.ps1" -PluginName VinylStudio.dll
+        $env:VINYL_QA_BUILD = 'VODKA-BUILD-ID:v0.9.10;'
+        cargo build @flags --manifest-path Plugin/Cargo.toml --features qa --bin VinylCheck
+        if ($LASTEXITCODE) { throw 'Plugin QA host build failed (0.9.10)' }
+        $accepted = $true
+        try { & "$PSScriptRoot\test-native.ps1" } catch { $accepted = $false; Write-Host "Refused as expected: $_" }
+        if ($accepted) { throw 'The plugin accepted an unsupported Vodka build' }
+    } finally { Remove-Item Env:VINYL_QA_BUILD -ErrorAction SilentlyContinue }
 
     cargo test @flags
     if ($LASTEXITCODE) { throw 'VinylBridge tests failed' }

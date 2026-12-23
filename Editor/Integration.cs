@@ -25,20 +25,49 @@ internal sealed record LinkStatus(LinkMode Mode,string Build,string Info,bool Ma
 internal sealed partial class Integration
 {
     const string PluginName="VinylStudio.asi";
+    // Vodka loads .dll and .asi files from mods before the title starts. With
+    // ViceHook.dll there it leaves every .asi to ViceHook, which loads them after
+    // the title's file functions are bound, too late for this plugin. The same
+    // file is then installed as a .dll, which Vodka still loads itself.
+    const string EarlyName="VinylStudio.dll";
+    const string PluginHost="ViceHook.dll";
+    // Verified builds. Keep in sync with BUILDS in Plugin/imports.rs. In 0.9.1 the
+    // marker holds a commit and a build date, not a version, so only the exact
+    // build that was checked is accepted.
+    const string Build091="b97d1a94dc5a-20261223022120";
+    internal const string SupportedBuilds="0.7.2, 0.9.1 ("+Build091+")";
+    internal static bool SupportedBuild(string build)=>build=="v0.7.2"||build.StartsWith("v0.7.2-",StringComparison.Ordinal)||build==Build091;
     const string Format="VinylStudio.ASI/1";
     const int MaxPlugin=128<<20, MaxConfig=4<<20;
     sealed record NativeRecord(string Format,string Plugin);
     readonly Installation location;
-    readonly string folder,config,core,payload,receipt;
+    readonly string folder,core,receipt,settings;
+    // Both depend on what is there now: ViceHook can come and go.
+    string config=>FindConfig(Home,core,settings);
+    bool Early=>File.Exists(Path.Combine(location.ModRoot,PluginHost));
+    internal string Payload=>Path.Combine(location.ModRoot,Early?EarlyName:PluginName);
+    string Former=>Path.Combine(location.ModRoot,Early?PluginName:EarlyName);
+    string payload=>Payload;
     internal string Folder=>folder;
     string Home=>location.Vodka;
     string InFolder(string name)=>Path.Combine(folder,name);
-    internal Integration(Installation where){
+    // The launcher keeps its settings beside itself (a portable copy) or, since it
+    // is an installed app, in its own folder under AppData. The second one is used
+    // only when it launches the vodka.exe that was selected.
+    static string FindConfig(string home,string core,string settings){
+        var local=Path.Combine(home,"launcher-config.json");
+        if(File.Exists(local))return local;
+        var shared=Path.Combine(settings,"launcher-config.json");
+        try{
+            if(Read(shared,MaxConfig) is {} raw&&PointsTo(Settings(raw)["paths"]?["larpExe"]?.GetValue<string>(),core))return shared;
+        }catch(Exception e)when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException){}
+        return local;
+    }
+    internal Integration(Installation where,string? appSettings=null){
         location=where;
+        settings=appSettings??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"app.skuza.vodka");
         folder=Path.Combine(where.ModRoot,"VinylStudio");
         core=Path.Combine(Home,"vodka.exe");
-        config=Path.Combine(Home,"launcher-config.json");
-        payload=Path.Combine(where.ModRoot,PluginName);
         receipt=InFolder("integration.native.json");
     }
 
@@ -138,9 +167,11 @@ internal sealed partial class Integration
         var external=paths?["modsDir"]?.GetValue<string>();
         if(string.IsNullOrWhiteSpace(external))external=Environment.GetEnvironmentVariable("LARP_MODS_DIR");
         if(string.IsNullOrWhiteSpace(external))return;
-        var shadow=Path.GetFullPath(Path.Combine(external,PluginName),Home);
-        if(!Same(shadow,payload)&&File.Exists(shadow))
-            throw new IOException(T("В приоритетной папке модов уже есть VinylStudio.asi. Проверь файл ","A higher-priority mod folder contains another VinylStudio.asi. Check ")+shadow);
+        foreach(var name in new[]{PluginName,EarlyName}){
+            var shadow=Path.GetFullPath(Path.Combine(external,name),Home);
+            if(!Same(Path.GetDirectoryName(shadow)??"",location.ModRoot)&&File.Exists(shadow))
+              throw new IOException(T("В приоритетной папке модов уже есть VinylStudio.asi. Проверь файл ","A higher-priority mod folder contains another VinylStudio.asi. Check ")+shadow);
+        }
     }
     public LinkStatus Check(){
         if(Home.Length==0)return new(LinkMode.None,"",T("Укажи папку с vodka.exe в настройках.","Choose a folder containing vodka.exe in Settings."));
@@ -153,9 +184,8 @@ internal sealed partial class Integration
         }catch(Exception e){return new(LinkMode.Invalid,build,e.GetBaseException().Message);}
     }
     LinkStatus Inspect(string build,Changes? changes=null,bool remove=false){
-        // Keep this in sync with the plugin's build marker in Plugin/imports.rs.
-        if(build!="v0.7.2"&&!build.StartsWith("v0.7.2-",StringComparison.Ordinal))
-            throw new IOException(T("Эта версия мода рассчитана на Vodka 0.7.2.","This plugin requires Vodka 0.7.2."));
+        if(!SupportedBuild(build))
+            throw new IOException(T("Сборка Vodka не поддерживается: ","This Vodka build is not supported: ")+build+T(". Подходят: ",". Supported: ")+SupportedBuilds+".");
         var old=Read(payload,MaxPlugin);
         var saved=Read(receipt,32768);
         var record=saved==null?null:JsonSerializer.Deserialize<NativeRecord>(saved,Design.Json);
@@ -163,9 +193,14 @@ internal sealed partial class Integration
             throw new InvalidDataException(T("Повреждена запись установки ASI.","The ASI installation receipt is damaged."));
         var managed=record!=null;
         if(old!=null&&Hash(old)!=record?.Plugin)
-            throw new IOException(T("В mods уже есть сторонний или изменённый VinylStudio.asi. Файл оставлен без изменений.","An unmanaged or modified VinylStudio.asi is already in mods. It was left untouched."));
+            throw new IOException(T("В mods уже есть сторонний или изменённый файл. Он оставлен без изменений: ","An unmanaged or modified plugin is already in mods. It was left untouched: ")+Path.GetFileName(payload));
+        // The copy under the other name, from before ViceHook was added or removed.
+        var former=Read(Former,MaxPlugin);
+        if(former!=null&&Hash(former)!=record?.Plugin)
+            throw new IOException(T("В mods уже есть сторонний или изменённый файл. Он оставлен без изменений: ","An unmanaged or modified plugin is already in mods. It was left untouched: ")+Path.GetFileName(Former));
         if(remove&&managed){
             changes!.Set(payload,old,null);
+            changes.Set(Former,former,null);
             changes.Set(receipt,saved,null);
             return new(LinkMode.Disabled,build,"",true);
         }
@@ -179,10 +214,11 @@ internal sealed partial class Integration
         CheckPriority(paths);
         bool migration=PrepareMigration(raw,paths?["larpExe"]?.GetValue<string>(),changes);
         var digest=Known.Value;
-        if(old!=null&&record!.Plugin==digest&&!migration)
+        if(old!=null&&former==null&&record!.Plugin==digest&&!migration)
             return new(LinkMode.Connected,build,T("Файл ASI проверен. Новые окраски подключаются при следующем запуске Vodka.","ASI file verified. New liveries load on the next Vodka launch."),true,Expanded:true,Native:true);
         changes?.Set(receipt,saved,JsonSerializer.SerializeToUtf8Bytes(new NativeRecord(Format,digest),Design.Json));
         changes?.Set(payload,old,Component.Value);
+        changes?.Set(Former,former,null);
         var message=migration?T("Найдено прежнее подключение Vinyl Studio. Для перехода на ASI нужна миграция.","A previous Vinyl Studio setup was found. Migrate to use the native ASI."):
             managed?T("Нужно обновить или восстановить VinylStudio.asi.","Update or restore VinylStudio.asi."):
                     T("В папке модов нет VinylStudio.asi.","VinylStudio.asi is not installed in the mods folder.");

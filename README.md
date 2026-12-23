@@ -11,7 +11,7 @@ Vinyl Studio is a Windows x64 livery editor. Design on a 3D vehicle from your ow
 Already using v1.3.0? Go to **Settings → Check for updates → Update and restart**. The new importer only needs an editor update. Keep your existing Vodka integration.
 
 1. Download [Vinyl Studio v1.3.1 for Windows x64](https://github.com/drdredd007/VinylStudio/releases/download/v1.3.1/VinylStudio-v1.3.1-windows-x64.zip). If you are upgrading from v1.2.1, [back up your work](#what-to-keep) before continuing.
-2. Extract the whole archive into a writable folder outside the game. Run **VinylStudio.exe** and choose your **Game** folder. For in-game use, also select the main **Vodka 0.7.2** folder.
+2. Extract the whole archive into a writable folder outside the game. Run **VinylStudio.exe** and choose your **Game** folder. For in-game use, also select the main **Vodka** folder (0.7.2, or 0.9.1 build `b97d1a94dc5a-20261223022120`).
 3. With the game and launcher closed, click the Vodka indicator at the top right and choose **Install**. Existing users should [back up and migrate](#backup-and-migration) first.
 4. Choose a car. Press **Ctrl+N**, give the project a name, add a stripe or text and press **Ctrl+S**. Try the [Comet Retro walkthrough](#make-a-comet-retro-livery) below.
 5. Choose **Add to game → Build mod**. After **Mod ready**, launch the game through Vodka. Take that car to **Vice Auto Customs → Appearance → Customizable Liveries → Vinyl Studio**. Press **↑ / ↓** within the series to choose your design.
@@ -33,11 +33,12 @@ In **Connect your game**, choose English or Russian and use **Browse…** for ea
 
 Click **Open editor**. Use the gear icon to reopen **Settings** and click **Apply** after changing the folders or language. Vehicle meshes, UVs and names come from your local installation. The editor never starts the game.
 
-### Connect Vodka 0.7.2
+### Connect Vodka 0.7.2 or 0.9.1
 
-1. If `launcher-config.json` is missing, open the Vodka launcher, select the same game directory, enable native mods and close the launcher so it saves the settings.
+1. The editor looks for `launcher-config.json` beside `vodka.exe`, then in `%APPDATA%\app.skuza.vodka`, where newer launchers keep it. If it is missing, open the Vodka launcher, select the same game directory, enable native mods and close the launcher so it saves the settings.
 2. Close both the game and the launcher before changing the integration. In the top-right **Vodka** panel, check the paths and click **Install**. If it offers **Switch to ASI**, follow [Backup and migration](#backup-and-migration).
 3. **ASI connected** confirms that the editor verified the installed `mods/VinylStudio.asi`. It cannot confirm which cards appear in a running game.
+4. With **ViceHook** in the same mods folder, Vodka leaves every `.asi` to ViceHook, which loads them too late for liveries. The editor then installs the plugin as `VinylStudio.dll`, and offers **Update** if ViceHook is added or removed later. If the plugin stays out, the launcher's log says why (`VinylStudio: not active`).
 
 Vodka loads the ASI through its built-in mod support. The module supplies the additional catalogue records, labels and textures in memory during the session. A fresh install leaves the game archives, Vodka executables and launcher settings intact. Use the usual Vodka launcher. No second launcher, VISE or filesystem driver is required.
 
@@ -184,7 +185,7 @@ Back up the **entire** `Vodka/mods/VinylStudio` folder, the matching `Vodka/mods
 | Symptom | What to check |
 | --- | --- |
 | The editor cannot find a file | Extract the whole archive. Check the game folder against the files listed in [setup](#set-up-the-editor). Change the game path first, then recheck the suggested Vodka path. |
-| The Vodka panel says **Disabled** or **Check setup** | Check the 0.7.2 build, matching game paths, native mods setting, `LARP_NO_MODS=1` and a possible `mods/VinylStudio/disabled` marker. A second ASI in a higher-priority mod folder can conflict. The editor leaves unmanaged or modified plugins untouched. Back up and identify their owner before changing anything. |
+| The Vodka panel says **Disabled** or **Check setup** | Check the build (0.7.2, or 0.9.1 `b97d1a94dc5a-20261223022120`), matching game paths, native mods setting, `LARP_NO_MODS=1` and a possible `mods/VinylStudio/disabled` marker. A second ASI in a higher-priority mod folder can conflict. The editor leaves unmanaged or modified plugins untouched. Back up and identify their owner before changing anything. |
 | **ASI connected**, but no new style | Confirm **Mod ready**, restart through the selected Vodka installation and check the exact car, shop and series. Try **↑ / ↓**. Check `mods/VinylStudio/native-session.log` after launch if present. |
 | The colour or lettering looks wrong | Check the layer’s projection, stacking order, opacity and **Readable on both sides**. Inspect the UV view for seams. Verify that the exact part variant is fitted in the shop. |
 | PNG or mod export is blocked | Resolve any preview-only finish under **Body parts**. A project containing only a solid spoiler can go straight to **Add to game**. Check the workshop title and library limits as well. |

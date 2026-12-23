@@ -26,7 +26,11 @@ use windows_sys::{
     core::w,
 };
 
-const TAG: &str = "VODKA-BUILD-ID:v0.7.2-local-vinyl-qa;";
+// The host poses as one build. test-native.ps1 builds and runs it as each.
+const TAG: &str = match option_env!("VINYL_QA_BUILD") {
+    Some(tag) => tag,
+    None => "VODKA-BUILD-ID:v0.7.2-local-vinyl-qa;",
+};
 const SAMPLE: &str = "abcdef12345678901234567890123456";
 const KINDS: [usize; 4] = [0, 2, 3, 4];
 
@@ -167,12 +171,13 @@ fn main() {
         }
         pending.push((k, f, original, size, samples));
     }
-    let file: Vec<u16> = home
-        .join("mods/VinylStudio.asi")
-        .as_os_str()
-        .encode_wide()
-        .chain([0])
-        .collect();
+    // As the editor installs it: a .dll when ViceHook.dll is beside it.
+    let plugin = ["mods/VinylStudio.asi", "mods/VinylStudio.dll"]
+        .map(|p| home.join(p))
+        .into_iter()
+        .find(|p| p.exists())
+        .unwrap();
+    let file: Vec<u16> = plugin.as_os_str().encode_wide().chain([0]).collect();
     assert!(!unsafe { LoadLibraryW(file.as_ptr()) }.is_null());
     for (k, mut f, original, size, samples) in pending {
         let handle = f.as_raw_handle();

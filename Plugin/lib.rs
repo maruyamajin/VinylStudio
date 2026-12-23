@@ -1,5 +1,7 @@
-//! Read-only vehicle catalogue plugin for Vodka 0.7.2 x64.
+//! Read-only vehicle catalogue plugin for Vodka 0.7.2 and 0.9.1 x64.
 //! The launcher's built-in mods folder loads this library before the title.
+//! With ViceHook beside it, Vodka leaves .asi files to ViceHook, which loads them
+//! after the title is bound: too late. The editor then installs it as a .dll.
 //! It owns no launcher, driver or worker process. All edits live in read buffers.
 #![cfg(all(windows, target_arch = "x86_64"))]
 

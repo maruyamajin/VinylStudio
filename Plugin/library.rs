@@ -22,6 +22,8 @@ use windows_sys::Win32::{
 };
 
 pub static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+/// The verified Vodka version in use.
+pub static VODKA: OnceLock<&str> = OnceLock::new();
 pub static INSTALLED: AtomicBool = AtomicBool::new(false);
 static SET: OnceLock<Option<Vec<Asset>>> = OnceLock::new();
 static LOG: OnceLock<File> = OnceLock::new();
@@ -157,7 +159,8 @@ fn load() -> Option<Vec<Asset>> {
         let _ = LOG.set(f);
     }
     report(format_args!(
-        "VinylStudio.asi | Vodka 0.7.2 | pid {}",
+        "VinylStudio.asi | Vodka {} | pid {}",
+        VODKA.get().copied().unwrap_or("?"),
         std::process::id()
     ));
     if env::var_os("LARP_GAME_DIR")

@@ -21,7 +21,7 @@ The output is `work/package/VinylStudio`. Omit `-SelfContained` for a smaller pa
 
 - `Editor/` contains the WPF application and CPU preview renderer.
 - `Native/` contains the local file reader, compatibility index and mod export pipeline. The editor launches VinylBridge as a separate process and receives model data through a pipe.
-- **Plugin** builds the x64 ASI loaded by Vodka 0.7.2. Its own lock file pins the small Win32 dependency set. The editor embeds this build and installs it into the main mods folder. The normal build needs no driver, launcher sources or game files.
+- **Plugin** builds the x64 ASI loaded by Vodka 0.7.2 and 0.9.1. Its own lock file pins the small Win32 dependency set. The editor embeds this build and installs it into the main mods folder. The normal build needs no driver, launcher sources or game files.
 - **Scripts/test-native.ps1** runs the plugin with a synthetic process and tiny fixtures. The test host is excluded from distribution. The build also compiles a separate QA editor for its installer and project tests. Neither the old VinylHost sources nor the experimental integrated reader participate in the build.
 - `Scripts/` and `.github/workflows/build.yml` implement the same local and GitHub build. Build jobs have read-only repository access. Only the tag publication job can write releases.
 

@@ -176,6 +176,10 @@ internal static class Smoke
         Check(link.Check().Mode==LinkMode.Invalid,"Unsupported build accepted");
         Reject(()=>link.Change(false),"Installed on another Vodka version");
         Check(!Directory.Exists(mods),"Unsupported build was modified");
+        foreach(var id in new[]{"v0.7.2","v0.7.2-local-uw","b97d1a94dc5a-20261223022120"})Check(Integration.SupportedBuild(id),"Refused "+id);
+        foreach(var id in new[]{"","v0.7.20","v0.7.3","v0.9.1","v0.9.10","b97d1a94dc5a","b97d1a94dc5a-20261223022121","b97d1a94dc5a-20261223022120-dirty"})
+            Check(!Integration.SupportedBuild(id),"Accepted "+id);
+        Check(link.Check().Info.Contains("v0.7.20")&&link.Check().Info.Contains("0.9.1"),"Build missing from the message: "+link.Check().Info);
         var fake=Core("v0.7.2-local-uw-map1794-gym-vinyl");
         File.WriteAllBytes(core,fake);
         var initial=link.Check();
@@ -220,6 +224,46 @@ internal static class Smoke
             Check(!File.Exists(asi)&&!File.Exists(receipt)&&File.ReadAllText(native)=="off","Disconnect touched the library");File.Delete(native);
         }
         Check(File.ReadAllBytes(configPath).SequenceEqual(stock)&&File.ReadAllBytes(core).SequenceEqual(fake),"Stock config or executable changed");
+
+        // 0.9.1: the launcher's settings are in its own folder, and ViceHook takes
+        // over every .asi, so the plugin goes in as a .dll and moves when that changes.
+        {
+            var shared=Path.Combine(root,"app.skuza.vodka");Directory.CreateDirectory(shared);
+            var sharedConfig=Path.Combine(shared,"launcher-config.json");
+            var early=Path.Combine(mods,"VinylStudio.dll");
+            var hook=Path.Combine(mods,"ViceHook.dll");
+            File.WriteAllBytes(core,Core("b97d1a94dc5a-20261223022120"));
+            File.Delete(configPath);
+            var modern=new Integration(Installation.Check(game,host,"en"),shared);
+            Check(modern.Check().Mode==LinkMode.Invalid&&!modern.Check().CanInstall,"Installed without launcher settings");
+            File.WriteAllBytes(sharedConfig,Config(Path.Combine(root,"elsewhere","vodka.exe")));
+            Check(modern.Check().Mode==LinkMode.Invalid,"Used the settings of another Vodka");
+            File.WriteAllText(sharedConfig,"{ broken");
+            Check(modern.Check().Mode==LinkMode.Invalid,"Accepted damaged settings");
+            File.WriteAllBytes(sharedConfig,Config(core,off:true));
+            Check(modern.Check().Mode==LinkMode.Disabled,"Ignored the shared mods setting");
+            File.WriteAllBytes(sharedConfig,stock);
+            Check(modern.Check() is {Mode:LinkMode.Available,CanInstall:true},"0.9.1 detection "+modern.Check().Info);
+            modern.Change(false);
+            Check(modern.Check().Ready&&File.Exists(asi)&&!File.Exists(early),"0.9.1 install "+modern.Check().Info);
+            File.WriteAllText(hook,"ViceHook");
+            Check(modern.Check() is {Mode:LinkMode.Repair,CanInstall:true},"An ASI beside ViceHook reported as connected");
+            modern.Change(false);
+            Check(modern.Check().Ready&&File.Exists(early)&&!File.Exists(asi),"Not moved to a .dll");
+            File.WriteAllText(asi,"user owned");
+            Check(modern.Check().Mode==LinkMode.Invalid,"Ignored a foreign ASI beside the .dll");
+            Reject(()=>modern.Change(false),"Overwrote a foreign ASI");Reject(()=>modern.Change(true),"Removed a foreign ASI");
+            Check(File.ReadAllText(asi)=="user owned"&&File.Exists(early),"Foreign ASI changed");File.Delete(asi);
+            File.Delete(hook);
+            Check(modern.Check().Mode==LinkMode.Repair,"A .dll without ViceHook reported as connected");
+            modern.Change(false);
+            Check(modern.Check().Ready&&File.Exists(asi)&&!File.Exists(early),"Not moved back");
+            File.WriteAllText(hook,"ViceHook");
+            modern.Change(true);
+            Check(!File.Exists(asi)&&!File.Exists(early)&&!File.Exists(receipt)&&File.ReadAllText(hook)=="ViceHook","0.9.1 removal");
+            Check(File.ReadAllBytes(sharedConfig).SequenceEqual(stock)&&!File.Exists(configPath),"Launcher settings changed");
+            File.Delete(hook);File.WriteAllBytes(core,fake);File.WriteAllBytes(configPath,stock);
+        }
 
         var alt=Path.Combine(host,"CometCore");
         Directory.CreateDirectory(alt);
