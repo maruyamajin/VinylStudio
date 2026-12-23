@@ -25,7 +25,7 @@ public sealed partial class Dialogs
         d.body.Children.Add(card);
         Row(T("ИГРА","GAME"),profile.Game);
         if(status.CanInstall||status.Managed)
-            Row(T("НАТИВНЫЙ МОД","NATIVE MOD"),integration.Payload);
+            Row(T("НАТИВНЫЙ МОД","NATIVE MOD"),new Integration(profile).Payload);
         if(status.Migration){
             d.Note(T("Редактор сохранит прежние проекты и отключит старый набор. При следующем экспорте работы будут пересобраны для ASI.",
                      "The editor will keep the source projects and disable the old set. Your next export rebuilds the designs for the ASI."));
